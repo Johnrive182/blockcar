@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.4;
+pragma solidity ^0.8.20;
 
 import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
-import "@openzeppelin/contracts/security/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 contract BlockCar is ReentrancyGuard {
     address payable public immutable feeAccount;
@@ -61,7 +61,11 @@ contract BlockCar is ReentrancyGuard {
         feePercent = _feePercent;
     }
 
-    function makeItem(IERC721 _nft, uint _tokenId, uint _price) external nonReentrant {
+    function makeItem(
+        IERC721 _nft,
+        uint _tokenId,
+        uint _price
+    ) external nonReentrant {
         require(_price > 0, "Price must be greater than zero");
         itemCount++;
         _nft.transferFrom(msg.sender, address(this), _tokenId);
@@ -78,36 +82,59 @@ contract BlockCar is ReentrancyGuard {
     }
 
     function purchaseItem(uint _itemId) external payable nonReentrant {
+        require(_itemId > 0 && _itemId <= itemCount, "Item does not exist");
         uint _totalPrice = getTotalPrice(_itemId);
         Item storage item = items[_itemId];
-        require(_itemId > 0 && _itemId <= itemCount);
-        require(msg.value >= _totalPrice);
-        require(!item.sold);
+        require(msg.value >= _totalPrice, "Not enough ether to cover item price and market fee");
+        require(!item.sold, "Item already sold");
         require(item.seller != address(0), "Item does not exist");
         require(item.owner != msg.sender, "You already own this item");
-        item.seller.transfer(item.price);
-        uint feeAmount = (_totalPrice - item.price);
-        feeAccount.transfer(feeAmount);
-        items[_itemId].owner = msg.sender;
-        items[_itemId].sold = true;
-        Transaction memory transaction = Transaction(_itemId, item.seller, msg.sender,  item.price, block.timestamp);
-       _Transactions[_itemId].push(transaction);
+
+        address payable previousSeller = item.seller;
+        uint itemPrice = item.price;
+        uint feeAmount = _totalPrice - itemPrice;
+        uint excess = msg.value - _totalPrice;
+
+        // Effects before interactions (Checks-Effects-Interactions)
+        item.owner = msg.sender;
+        item.sold = true;
+        _Transactions[_itemId].push(
+            Transaction(_itemId, previousSeller, msg.sender, itemPrice, block.timestamp)
+        );
+
         emit Bought(
             _itemId,
             address(item.nft),
             item.tokenId,
-            item.price,
-            item.seller,
+            itemPrice,
+            previousSeller,
             msg.sender
         );
-   }
+
+        // Interactions using call with checked return values
+        (bool sentSeller, ) = previousSeller.call{value: itemPrice}("");
+        require(sentSeller, "Failed to pay seller");
+
+        (bool sentFee, ) = feeAccount.call{value: feeAmount}("");
+        require(sentFee, "Failed to pay fee");
+
+        if (excess > 0) {
+            (bool refunded, ) = payable(msg.sender).call{value: excess}("");
+            require(refunded, "Failed to refund excess ether");
+        }
+    }
 
     function resellItem(uint _itemId, uint _price) external nonReentrant {
-        Item storage item = items[_itemId];
         require(_itemId > 0 && _itemId <= itemCount, "Item does not exist");
-        require( item.owner == msg.sender, "Only the current owner can resell the item" );
+        require(_price > 0, "Price must be greater than zero");
+        Item storage item = items[_itemId];
+        require(item.sold, "Item is already listed for sale");
+        require(item.owner == msg.sender, "Only the current owner can resell the item");
+
+        item.seller = payable(msg.sender);
         item.sold = false;
         item.price = _price;
+
         emit Resold(
             _itemId,
             address(item.nft),
@@ -122,8 +149,9 @@ contract BlockCar is ReentrancyGuard {
         return ((items[_itemId].price * (100 + feePercent)) / 100);
     }
 
-    function getTransactions(uint256 _itemId) public view returns (Transaction[] memory) {
+    function getTransactions(
+        uint256 _itemId
+    ) public view returns (Transaction[] memory) {
         return _Transactions[_itemId];
     }
-
 }
