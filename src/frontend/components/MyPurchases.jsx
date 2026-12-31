@@ -2,11 +2,12 @@ import { useState, useEffect } from "react";
 import { ethers } from "ethers";
 import { Row, Col, Card, Button, Modal, Form } from "react-bootstrap";
 import Swal from "sweetalert2";
+import { fetchIpfsMetadata } from "../utils/ipfs";
 
 export default function MyPurchases({ blockcar, nft, account }) {
   const [loading, setLoading] = useState(true);
   const [purchases, setPurchases] = useState([]);
-  const [itemIdForResale, setItemIdForResale] = useState(null);
+  const [selectedItem, setSelectedItem] = useState(null);
   const [newPrice, setNewPrice] = useState("");
   const [showModal, setShowModal] = useState(false);
 
@@ -15,19 +16,23 @@ export default function MyPurchases({ blockcar, nft, account }) {
     const loadedPurchases = [];
     for (let indx = 1; indx <= itemCount; indx++) {
       const i = await blockcar.items(indx);
-      if (i.owner.toLowerCase() === account?.toLowerCase()) {
-        const uri = await nft.tokenURI(i.tokenId);
-        const response = await fetch(uri);
-        const metadata = await response.json();
-        const totalPrice = await blockcar.getTotalPrice(i.itemId);
-        loadedPurchases.push({
-          totalPrice,
-          price: i.price,
-          itemId: i.itemId,
-          name: metadata.name,
-          description: metadata.description,
-          image: metadata.image,
-        });
+      if (i.owner.toLowerCase() === account?.toLowerCase() && i.sold) {
+        try {
+          const uri = await nft.tokenURI(i.tokenId);
+          const metadata = await fetchIpfsMetadata(uri);
+          const totalPrice = await blockcar.getTotalPrice(i.itemId);
+          loadedPurchases.push({
+            totalPrice,
+            price: i.price,
+            itemId: i.itemId,
+            tokenId: i.tokenId,
+            name: metadata.name,
+            description: metadata.description,
+            image: metadata.image,
+          });
+        } catch (error) {
+          console.error(`Error al cargar el vehículo #${i.itemId}:`, error);
+        }
       }
     }
     setLoading(false);
@@ -35,15 +40,33 @@ export default function MyPurchases({ blockcar, nft, account }) {
   };
 
   const resellItem = async () => {
-    if (!itemIdForResale || !newPrice) return;
+    if (!selectedItem) return;
+
+    let newPriceInWei;
+    try {
+      newPriceInWei = ethers.parseEther(newPrice.toString().trim());
+      if (newPriceInWei <= 0n) {
+        throw new Error("El precio debe ser mayor que 0.");
+      }
+    } catch {
+      Swal.fire({
+        icon: "warning",
+        title: "Precio inválido",
+        text: "El nuevo precio debe ser un valor válido en ETH mayor que 0 (máximo 18 decimales).",
+      });
+      return;
+    }
+
     try {
       const blockcarAddress = await blockcar.getAddress();
-      const approvalTx = await nft.setApprovalForAll(blockcarAddress, true);
+      const approvalTx = await nft.approve(blockcarAddress, selectedItem.tokenId);
       await approvalTx.wait();
-      const newPriceInWei = ethers.parseEther(newPrice);
-      const resellTx = await blockcar.resellItem(itemIdForResale, newPriceInWei);
+      const resellTx = await blockcar.resellItem(selectedItem.itemId, newPriceInWei);
       await resellTx.wait();
       await loadPurchasedItems();
+      setNewPrice("");
+      setSelectedItem(null);
+      setShowModal(false);
       Swal.fire({
         icon: "success",
         title: "¡Vehículo puesto en reventa con éxito!",
@@ -55,16 +78,19 @@ export default function MyPurchases({ blockcar, nft, account }) {
           no-repeat
         `,
       });
-      setNewPrice("");
-      setShowModal(false);
     } catch (error) {
       console.error("Error al realizar la reventa", error);
+      Swal.fire({
+        icon: "error",
+        title: "Error al realizar la reventa",
+        text: error?.message || "No se pudo publicar el vehículo para reventa.",
+      });
     }
   };
 
   useEffect(() => {
     loadPurchasedItems();
-  }, []);
+  }, [blockcar, nft, account]);
 
   if (loading) {
     return (
@@ -79,8 +105,8 @@ export default function MyPurchases({ blockcar, nft, account }) {
       {purchases.length > 0 ? (
         <div className="px-5 container">
           <Row xs={1} md={2} lg={4} className="g-4 py-5">
-            {purchases.map((item, idx) => (
-              <Col key={idx} className="overflow-hidden">
+            {purchases.map((item) => (
+              <Col key={String(item.itemId)} className="overflow-hidden">
                 <Card className="card-custom">
                   <Card.Img className="card-img" variant="top" src={item.image} />
                   <Card.Body>
@@ -89,7 +115,7 @@ export default function MyPurchases({ blockcar, nft, account }) {
                   <Card.Footer>
                     <Button
                       onClick={() => {
-                        setItemIdForResale(item.itemId);
+                        setSelectedItem(item);
                         setShowModal(true);
                       }}
                       variant="primary"
@@ -124,13 +150,7 @@ export default function MyPurchases({ blockcar, nft, account }) {
           </Form.Group>
         </Modal.Body>
         <Modal.Footer>
-          <Button
-            variant="primary"
-            onClick={() => {
-              setShowModal(false);
-              resellItem();
-            }}
-          >
+          <Button variant="primary" onClick={resellItem}>
             Revender
           </Button>
         </Modal.Footer>

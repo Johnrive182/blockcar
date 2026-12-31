@@ -54,6 +54,21 @@ const Create = ({ blockcar, nft }) => {
       return;
     }
 
+    let listingPrice;
+    try {
+      listingPrice = ethers.parseEther(price.toString().trim());
+      if (listingPrice <= 0n) {
+        throw new Error("El precio debe ser mayor que 0.");
+      }
+    } catch {
+      Swal.fire({
+        icon: "warning",
+        title: "Precio inválido",
+        text: "Ingresa un precio válido en ETH mayor que 0 (máximo 18 decimales).",
+      });
+      return;
+    }
+
     try {
       const uri = await uploadToIpfs({
         image,
@@ -67,7 +82,7 @@ const Create = ({ blockcar, nft }) => {
         kilometraje,
         origen,
       });
-      await mintThenList(uri);
+      await mintThenList(uri, listingPrice);
     } catch (error) {
       console.error("IPFS metadata upload error:", error);
       Swal.fire({
@@ -78,16 +93,30 @@ const Create = ({ blockcar, nft }) => {
     }
   };
 
-  const mintThenList = async (uri) => {
+  const mintThenList = async (uri, listingPrice) => {
     const mintTx = await nft.mint(uri);
-    await mintTx.wait();
-    const id = await nft.tokenCount();
-    const blockcarAddress = await blockcar.getAddress();
+    const receipt = await mintTx.wait();
     const nftAddress = await nft.getAddress();
-    const approvalTx = await nft.setApprovalForAll(blockcarAddress, true);
+    let tokenId = null;
+    for (const log of receipt.logs ?? []) {
+      if (log.address?.toLowerCase() !== nftAddress.toLowerCase()) continue;
+      try {
+        const parsed = nft.interface.parseLog(log);
+        if (parsed?.name === "Transfer" && parsed.args.from === ethers.ZeroAddress) {
+          tokenId = parsed.args.tokenId;
+          break;
+        }
+      } catch {
+        // Ignorar logs que no pertenecen al ABI de NFT
+      }
+    }
+    if (tokenId === null || tokenId === undefined) {
+      throw new Error("No se pudo obtener el tokenId del evento Transfer.");
+    }
+    const blockcarAddress = await blockcar.getAddress();
+    const approvalTx = await nft.approve(blockcarAddress, tokenId);
     await approvalTx.wait();
-    const listingPrice = ethers.parseEther(price.toString());
-    const makeTx = await blockcar.makeItem(nftAddress, id, listingPrice);
+    const makeTx = await blockcar.makeItem(nftAddress, tokenId, listingPrice);
     await makeTx.wait();
 
     Swal.fire({
@@ -108,7 +137,13 @@ const Create = ({ blockcar, nft }) => {
       <main role="main" className="col-lg-12 mx-auto" style={{ maxWidth: "600px" }}>
         <div className="mx-auto">
           <Row className="g-1">
-            <Form.Control type="file" required name="file" onChange={uploadImage} />
+            <Form.Control
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              required
+              name="file"
+              onChange={uploadImage}
+            />
             <Form.Control
               onChange={(e) => setPlaca(e.target.value)}
               value={placa}

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { ethers } from "ethers";
 import { Row, Col, Card, Button, Modal, Image, Container, Table } from "react-bootstrap";
 import Swal from "sweetalert2";
+import { fetchIpfsMetadata } from "../utils/ipfs";
 
 const Home = ({ blockcar, nft }) => {
   const [loading, setLoading] = useState(true);
@@ -16,25 +17,28 @@ const Home = ({ blockcar, nft }) => {
     for (let i = 1; i <= itemCount; i++) {
       const item = await blockcar.items(i);
       if (!item.sold) {
-        const uri = await nft.tokenURI(item.tokenId);
-        const response = await fetch(uri);
-        const metadata = await response.json();
-        const totalPrice = await blockcar.getTotalPrice(item.itemId);
-        loadedItems.push({
-          totalPrice,
-          itemId: item.itemId,
-          seller: item.seller,
-          owner: item.owner,
-          placa: metadata.placa,
-          modelo: metadata.modelo,
-          marca: metadata.marca,
-          origen: metadata.origen,
-          color: metadata.color,
-          kilometraje: metadata.kilometraje,
-          motor: metadata.motor,
-          chasis: metadata.chasis,
-          image: metadata.image,
-        });
+        try {
+          const uri = await nft.tokenURI(item.tokenId);
+          const metadata = await fetchIpfsMetadata(uri);
+          const totalPrice = await blockcar.getTotalPrice(item.itemId);
+          loadedItems.push({
+            totalPrice,
+            itemId: item.itemId,
+            seller: item.seller,
+            owner: item.owner,
+            placa: metadata.placa,
+            modelo: metadata.modelo,
+            marca: metadata.marca,
+            origen: metadata.origen,
+            color: metadata.color,
+            kilometraje: metadata.kilometraje,
+            motor: metadata.motor,
+            chasis: metadata.chasis,
+            image: metadata.image,
+          });
+        } catch (error) {
+          console.error(`Error al cargar el vehículo #${item.itemId}:`, error);
+        }
       }
     }
     setLoading(false);
@@ -46,6 +50,7 @@ const Home = ({ blockcar, nft }) => {
       const tx = await blockcar.purchaseItem(item.itemId, { value: item.totalPrice });
       await tx.wait();
       await loadMarketplaceItem();
+      setShowModal(false);
       Swal.fire({
         icon: "success",
         title: "¡Vehículo comprado con éxito!",
@@ -59,10 +64,16 @@ const Home = ({ blockcar, nft }) => {
       });
     } catch (error) {
       console.error("Error al realizar la compra", error);
+      Swal.fire({
+        icon: "error",
+        title: "Error al realizar la compra",
+        text: error?.message || "No se pudo completar la compra.",
+      });
     }
   };
 
   const handleShowDetails = async (item) => {
+    setTransactions([]);
     setShowModal(true);
     setSelectedItem(item);
     try {
@@ -75,7 +86,7 @@ const Home = ({ blockcar, nft }) => {
 
   useEffect(() => {
     loadMarketplaceItem();
-  }, []);
+  }, [blockcar, nft]);
 
   if (loading) {
     return (
@@ -90,8 +101,8 @@ const Home = ({ blockcar, nft }) => {
       {items.length > 0 ? (
         <div className="px-5 container">
           <Row xs={1} md={2} lg={4} className="g-4 py-5">
-            {items.map((item, idx) => (
-              <Col key={idx} className="overflow-hidden">
+            {items.map((item) => (
+              <Col key={String(item.itemId)} className="overflow-hidden">
                 <Card className="card-custom">
                   <Card.Img className="card-img" variant="top" src={item.image} />
                   <Card.Body>
@@ -228,10 +239,7 @@ const Home = ({ blockcar, nft }) => {
           </Modal.Body>
           <Modal.Footer>
             <Button
-              onClick={() => {
-                buyMarketItem(selectedItem);
-                setShowModal(false);
-              }}
+              onClick={() => buyMarketItem(selectedItem)}
               variant="success"
               size="lg"
             >

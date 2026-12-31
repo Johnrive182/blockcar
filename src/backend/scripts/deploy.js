@@ -3,20 +3,43 @@ const fs = require("fs");
 const path = require("path");
 
 async function main() {
+  const rawFeePercent = process.env.FEE_PERCENT ?? "1";
+  if (!/^\d+$/.test(rawFeePercent)) {
+    throw new Error(
+      `FEE_PERCENT inválido: "${rawFeePercent}". Debe ser un entero entre 0 y 100.`
+    );
+  }
+  const feePercent = Number(rawFeePercent);
+  if (feePercent < 0 || feePercent > 100) {
+    throw new Error(
+      `FEE_PERCENT fuera de rango: ${feePercent}. Debe estar entre 0 y 100.`
+    );
+  }
+
+  const network = await hre.ethers.provider.getNetwork();
   const [deployer] = await hre.ethers.getSigners();
   const balance = await hre.ethers.provider.getBalance(deployer.address);
 
+  console.log(`Red: ${hre.network.name} (chainId: ${network.chainId.toString()})`);
   console.log("Desplegando contratos con la cuenta:", deployer.address);
   console.log("Balance de cuenta:", balance.toString());
+
+  if (balance === 0n) {
+    throw new Error(
+      `La cuenta deployer (${deployer.address}) no tiene fondos (balance === 0). Abortando despliegue.`
+    );
+  }
 
   const NFT = await hre.ethers.getContractFactory("NFT");
   const BlockCar = await hre.ethers.getContractFactory("BlockCar");
 
-  const blockcar = await BlockCar.deploy(1);
+  const blockcar = await BlockCar.deploy(feePercent);
   await blockcar.waitForDeployment();
+  console.log("BlockCar desplegado en:", await blockcar.getAddress());
 
   const nft = await NFT.deploy();
   await nft.waitForDeployment();
+  console.log("NFT desplegado en:", await nft.getAddress());
 
   await saveFrontendFiles(blockcar, "BlockCar");
   await saveFrontendFiles(nft, "NFT");
@@ -43,9 +66,7 @@ async function saveFrontendFiles(contract, name) {
   );
 }
 
-main()
-  .then(() => process.exit(0))
-  .catch((error) => {
-    console.error(error);
-    process.exit(1);
-  });
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

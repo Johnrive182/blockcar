@@ -57,6 +57,7 @@ contract BlockCar is ReentrancyGuard {
     );
 
     constructor(uint _feePercent) {
+        require(_feePercent <= 100, "Fee percent cannot exceed 100");
         feeAccount = payable(msg.sender);
         feePercent = _feePercent;
     }
@@ -87,7 +88,7 @@ contract BlockCar is ReentrancyGuard {
         Item storage item = items[_itemId];
         require(msg.value >= _totalPrice, "Not enough ether to cover item price and market fee");
         require(!item.sold, "Item already sold");
-        require(item.seller != address(0), "Item does not exist");
+        require(item.seller != msg.sender, "Seller cannot buy own item");
         require(item.owner != msg.sender, "You already own this item");
 
         address payable previousSeller = item.seller;
@@ -111,6 +112,9 @@ contract BlockCar is ReentrancyGuard {
             msg.sender
         );
 
+        // Transfer ERC-721 ownership to buyer before ETH transfers
+        item.nft.transferFrom(address(this), msg.sender, item.tokenId);
+
         // Interactions using call with checked return values
         (bool sentSeller, ) = previousSeller.call{value: itemPrice}("");
         require(sentSeller, "Failed to pay seller");
@@ -131,6 +135,8 @@ contract BlockCar is ReentrancyGuard {
         require(item.sold, "Item is already listed for sale");
         require(item.owner == msg.sender, "Only the current owner can resell the item");
 
+        item.nft.transferFrom(msg.sender, address(this), item.tokenId);
+
         item.seller = payable(msg.sender);
         item.sold = false;
         item.price = _price;
@@ -146,6 +152,7 @@ contract BlockCar is ReentrancyGuard {
     }
 
     function getTotalPrice(uint _itemId) public view returns (uint) {
+        require(_itemId > 0 && _itemId <= itemCount, "Item does not exist");
         return ((items[_itemId].price * (100 + feePercent)) / 100);
     }
 

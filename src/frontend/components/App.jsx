@@ -8,9 +8,10 @@ import BlockCarAbi from "../contractsData/BlockCar.json";
 import BlockCarAddress from "../contractsData/BlockCar-address.json";
 import NFTAbi from "../contractsData/NFT.json";
 import NFTAddress from "../contractsData/NFT-address.json";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ethers } from "ethers";
 import { Spinner } from "react-bootstrap";
+import Swal from "sweetalert2";
 
 function App() {
   const [account, setAccount] = useState(null);
@@ -18,38 +19,7 @@ function App() {
   const [nft, setNFT] = useState({});
   const [blockcar, setBlockCar] = useState({});
 
-  const web3Handler = async () => {
-    if (!window.ethereum) {
-      alert("Por favor instala MetaMask para usar BlockCar.");
-      return;
-    }
-
-    const accounts = await window.ethereum.request({
-      method: "eth_requestAccounts",
-    });
-
-    setAccount(accounts[0]);
-    const provider = new ethers.BrowserProvider(window.ethereum);
-    const signer = await provider.getSigner();
-
-    window.ethereum.on("chainChanged", () => {
-      window.location.reload();
-    });
-
-    window.ethereum.on("accountsChanged", async (updatedAccounts) => {
-      if (!updatedAccounts.length) {
-        setAccount(null);
-        setLoading(true);
-        return;
-      }
-      setAccount(updatedAccounts[0]);
-      await web3Handler();
-    });
-
-    await loadContracts(signer);
-  };
-
-  const loadContracts = async (signer) => {
+  const loadContracts = useCallback(async (signer) => {
     const blockcarContract = new ethers.Contract(
       BlockCarAddress.address,
       BlockCarAbi.abi,
@@ -59,7 +29,78 @@ function App() {
     const nftContract = new ethers.Contract(NFTAddress.address, NFTAbi.abi, signer);
     setNFT(nftContract);
     setLoading(false);
+  }, []);
+
+  const web3Handler = async () => {
+    if (!window.ethereum) {
+      Swal.fire({
+        icon: "warning",
+        title: "MetaMask no detectado",
+        text: "Por favor instala MetaMask para usar BlockCar.",
+      });
+      return;
+    }
+
+    try {
+      const accounts = await window.ethereum.request({
+        method: "eth_requestAccounts",
+      });
+
+      if (!accounts?.length) {
+        return;
+      }
+
+      setAccount(accounts[0]);
+      const provider = new ethers.BrowserProvider(window.ethereum);
+      const signer = await provider.getSigner();
+      await loadContracts(signer);
+    } catch (error) {
+      console.error("Error al conectar con MetaMask:", error);
+      Swal.fire({
+        icon: "error",
+        title: "Error de conexión",
+        text: error?.message || "No se pudo conectar con MetaMask.",
+      });
+    }
   };
+
+  useEffect(() => {
+    const ethereum = window.ethereum;
+    if (!ethereum?.on || !ethereum?.removeListener) return;
+
+    const handleChainChanged = () => {
+      window.location.reload();
+    };
+
+    const handleAccountsChanged = async (updatedAccounts) => {
+      if (!updatedAccounts.length) {
+        setAccount(null);
+        setLoading(true);
+        return;
+      }
+      try {
+        setAccount(updatedAccounts[0]);
+        const provider = new ethers.BrowserProvider(ethereum);
+        const signer = await provider.getSigner();
+        await loadContracts(signer);
+      } catch (error) {
+        console.error("Error al actualizar la cuenta:", error);
+        Swal.fire({
+          icon: "error",
+          title: "Error al cambiar de cuenta",
+          text: error?.message || "No se pudo recargar el signer de MetaMask.",
+        });
+      }
+    };
+
+    ethereum.on("chainChanged", handleChainChanged);
+    ethereum.on("accountsChanged", handleAccountsChanged);
+
+    return () => {
+      ethereum.removeListener("chainChanged", handleChainChanged);
+      ethereum.removeListener("accountsChanged", handleAccountsChanged);
+    };
+  }, [loadContracts]);
 
   return (
     <BrowserRouter>

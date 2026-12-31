@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { ethers } from "ethers";
 import { Row, Col, Card } from "react-bootstrap";
+import { fetchIpfsMetadata } from "../utils/ipfs";
 
 export default function MyListedItems({ blockcar, nft, account }) {
   const [loading, setLoading] = useState(true);
@@ -12,18 +13,21 @@ export default function MyListedItems({ blockcar, nft, account }) {
     for (let indx = 1; indx <= itemCount; indx++) {
       const i = await blockcar.items(indx);
       if (i.seller.toLowerCase() === account?.toLowerCase()) {
-        const uri = await nft.tokenURI(i.tokenId);
-        const response = await fetch(uri);
-        const metadata = await response.json();
-        const totalPrice = await blockcar.getTotalPrice(i.itemId);
-        loadedItems.push({
-          totalPrice,
-          price: i.price,
-          itemId: i.itemId,
-          name: metadata.name,
-          description: metadata.description,
-          image: metadata.image,
-        });
+        try {
+          const uri = await nft.tokenURI(i.tokenId);
+          const metadata = await fetchIpfsMetadata(uri);
+          const totalPrice = await blockcar.getTotalPrice(i.itemId);
+          loadedItems.push({
+            totalPrice,
+            price: i.price,
+            itemId: i.itemId,
+            name: metadata.name,
+            description: metadata.description,
+            image: metadata.image,
+          });
+        } catch (error) {
+          console.error(`Error al cargar el vehículo #${i.itemId}:`, error);
+        }
       }
     }
     setLoading(false);
@@ -32,7 +36,7 @@ export default function MyListedItems({ blockcar, nft, account }) {
 
   useEffect(() => {
     loadListedItems();
-  }, []);
+  }, [blockcar, nft, account]);
 
   if (loading) {
     return (
@@ -47,8 +51,8 @@ export default function MyListedItems({ blockcar, nft, account }) {
       {listedItems.length > 0 ? (
         <div className="px-5 container">
           <Row xs={1} md={2} lg={4} className="g-4 py-5">
-            {listedItems.map((item, idx) => (
-              <Col key={idx} className="overflow-hidden">
+            {listedItems.map((item) => (
+              <Col key={String(item.itemId)} className="overflow-hidden">
                 <Card className="card-custom">
                   <Card.Img className="card-img" variant="top" src={item.image} />
                   <Card.Footer>{ethers.formatEther(item.totalPrice)} ETH</Card.Footer>
