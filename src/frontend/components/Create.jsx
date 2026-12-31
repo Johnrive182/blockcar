@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { ethers } from "ethers";
 import { Row, Form, Button } from "react-bootstrap";
 import Swal from "sweetalert2";
@@ -15,6 +15,24 @@ const Create = ({ blockcar, nft }) => {
   const [chasis, setChasis] = useState("");
   const [kilometraje, setKilo] = useState("");
   const [origen, setOrigen] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const fileInputRef = useRef(null);
+
+  const resetForm = () => {
+    setImage("");
+    setPrice("");
+    setPlaca("");
+    setMarca("");
+    setModelo("");
+    setColor("");
+    setMotor("");
+    setChasis("");
+    setKilo("");
+    setOrigen("");
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
 
   const uploadImage = async (event) => {
     event.preventDefault();
@@ -28,12 +46,14 @@ const Create = ({ blockcar, nft }) => {
       Swal.fire({
         icon: "error",
         title: "Error al subir imagen",
-        text: error.message,
+        text: error?.shortMessage || error?.message || "No se pudo subir la imagen.",
       });
     }
   };
 
   const createNFT = async () => {
+    if (isSubmitting) return;
+
     if (
       !image ||
       !price ||
@@ -69,6 +89,7 @@ const Create = ({ blockcar, nft }) => {
       return;
     }
 
+    setIsSubmitting(true);
     try {
       const uri = await uploadToIpfs({
         image,
@@ -83,13 +104,17 @@ const Create = ({ blockcar, nft }) => {
         origen,
       });
       await mintThenList(uri, listingPrice);
+      resetForm();
     } catch (error) {
       console.error("IPFS metadata upload error:", error);
       Swal.fire({
         icon: "error",
         title: "Error al registrar vehículo",
-        text: error.message,
+        text:
+          error?.shortMessage || error?.message || "No se pudo registrar el vehículo.",
       });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -138,6 +163,7 @@ const Create = ({ blockcar, nft }) => {
         <div className="mx-auto">
           <Row className="g-1">
             <Form.Control
+              ref={fileInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp"
               required
@@ -214,11 +240,18 @@ const Create = ({ blockcar, nft }) => {
               size="lg"
               required
               type="number"
+              min="0"
+              step="any"
               placeholder="Precio (ETH)"
             />
             <div className="g-grid px-0">
-              <Button onClick={createNFT} variant="success" size="lg">
-                Registra tu vehículo
+              <Button
+                onClick={createNFT}
+                variant="success"
+                size="lg"
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? "Registrando..." : "Registra tu vehículo"}
               </Button>
             </div>
           </Row>

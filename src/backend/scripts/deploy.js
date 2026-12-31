@@ -41,11 +41,11 @@ async function main() {
   await nft.waitForDeployment();
   console.log("NFT desplegado en:", await nft.getAddress());
 
-  await saveFrontendFiles(blockcar, "BlockCar");
-  await saveFrontendFiles(nft, "NFT");
+  await saveFrontendFiles(blockcar, "BlockCar", network);
+  await saveFrontendFiles(nft, "NFT", network);
 }
 
-async function saveFrontendFiles(contract, name) {
+async function saveFrontendFiles(contract, name, network) {
   const contractsDir = path.join(__dirname, "../../frontend/contractsData");
 
   if (!fs.existsSync(contractsDir)) {
@@ -55,7 +55,15 @@ async function saveFrontendFiles(contract, name) {
   const address = await contract.getAddress();
   fs.writeFileSync(
     path.join(contractsDir, `${name}-address.json`),
-    JSON.stringify({ address }, undefined, 2)
+    JSON.stringify(
+      {
+        address,
+        chainId: network.chainId.toString(),
+        network: hre.network.name,
+      },
+      undefined,
+      2
+    )
   );
 
   const contractArtifact = hre.artifacts.readArtifactSync(name);

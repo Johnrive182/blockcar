@@ -1,51 +1,76 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { ethers } from "ethers";
 import { Row, Col, Card, Button, Modal, Image, Container, Table } from "react-bootstrap";
 import Swal from "sweetalert2";
 import { fetchIpfsMetadata } from "../utils/ipfs";
+import { safeImageUrl } from "../utils/url";
 
 const Home = ({ blockcar, nft }) => {
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [items, setItems] = useState([]);
   const [showModal, setShowModal] = useState(false);
   const [selectedItem, setSelectedItem] = useState(null);
   const [transactions, setTransactions] = useState([]);
+  const detailsRequestIdRef = useRef(0);
 
-  const loadMarketplaceItem = async () => {
-    const itemCount = Number(await blockcar.itemCount());
-    const loadedItems = [];
-    for (let i = 1; i <= itemCount; i++) {
-      const item = await blockcar.items(i);
-      if (!item.sold) {
-        try {
-          const uri = await nft.tokenURI(item.tokenId);
-          const metadata = await fetchIpfsMetadata(uri);
-          const totalPrice = await blockcar.getTotalPrice(item.itemId);
-          loadedItems.push({
-            totalPrice,
-            itemId: item.itemId,
-            seller: item.seller,
-            owner: item.owner,
-            placa: metadata.placa,
-            modelo: metadata.modelo,
-            marca: metadata.marca,
-            origen: metadata.origen,
-            color: metadata.color,
-            kilometraje: metadata.kilometraje,
-            motor: metadata.motor,
-            chasis: metadata.chasis,
-            image: metadata.image,
-          });
-        } catch (error) {
-          console.error(`Error al cargar el vehículo #${item.itemId}:`, error);
+  const loadMarketplaceItem = useCallback(
+    async (isCancelled = () => false) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const itemCount = Number(await blockcar.itemCount());
+        const loadedItems = [];
+        for (let i = 1; i <= itemCount; i++) {
+          const item = await blockcar.items(i);
+          if (!item.sold) {
+            try {
+              const uri = await nft.tokenURI(item.tokenId);
+              const metadata = await fetchIpfsMetadata(uri);
+              const totalPrice = await blockcar.getTotalPrice(item.itemId);
+              loadedItems.push({
+                totalPrice,
+                itemId: item.itemId,
+                seller: item.seller,
+                owner: item.owner,
+                placa: metadata.placa,
+                modelo: metadata.modelo,
+                marca: metadata.marca,
+                origen: metadata.origen,
+                color: metadata.color,
+                kilometraje: metadata.kilometraje,
+                motor: metadata.motor,
+                chasis: metadata.chasis,
+                image: metadata.image,
+              });
+            } catch (itemError) {
+              console.error(`Error al cargar el vehículo #${item.itemId}:`, itemError);
+            }
+          }
+        }
+        if (!isCancelled()) {
+          setItems(loadedItems);
+        }
+      } catch (err) {
+        console.error("Error al cargar el marketplace:", err);
+        if (!isCancelled()) {
+          setError(
+            err?.shortMessage || err?.message || "No se pudieron cargar los vehículos."
+          );
+        }
+      } finally {
+        if (!isCancelled()) {
+          setLoading(false);
         }
       }
-    }
-    setLoading(false);
-    setItems(loadedItems);
-  };
+    },
+    [blockcar, nft]
+  );
 
   const buyMarketItem = async (item) => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
     try {
       const tx = await blockcar.purchaseItem(item.itemId, { value: item.totalPrice });
       await tx.wait();
@@ -62,36 +87,64 @@ const Home = ({ blockcar, nft }) => {
           no-repeat
         `,
       });
-    } catch (error) {
-      console.error("Error al realizar la compra", error);
+    } catch (err) {
+      console.error("Error al realizar la compra", err);
       Swal.fire({
         icon: "error",
         title: "Error al realizar la compra",
-        text: error?.message || "No se pudo completar la compra.",
+        text: err?.shortMessage || err?.message || "No se pudo completar la compra.",
       });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleShowDetails = async (item) => {
+    const requestId = ++detailsRequestIdRef.current;
     setTransactions([]);
     setShowModal(true);
     setSelectedItem(item);
     try {
       const itemTransactions = await blockcar.getTransactions(item.itemId);
-      setTransactions(itemTransactions);
-    } catch (error) {
-      console.error("Error al obtener transacciones:", error);
+      if (detailsRequestIdRef.current === requestId) {
+        setTransactions(itemTransactions);
+      }
+    } catch (err) {
+      if (detailsRequestIdRef.current === requestId) {
+        console.error("Error al obtener transacciones:", err);
+      }
     }
   };
 
+  const handleCloseModal = () => {
+    detailsRequestIdRef.current += 1;
+    setShowModal(false);
+  };
+
   useEffect(() => {
-    loadMarketplaceItem();
-  }, [blockcar, nft]);
+    let cancelled = false;
+    loadMarketplaceItem(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [loadMarketplaceItem]);
 
   if (loading) {
     return (
       <main style={{ padding: "1rem 0" }}>
         <h2>Loading...</h2>
+      </main>
+    );
+  }
+
+  if (error) {
+    return (
+      <main className="py-5 container">
+        <h2>Error al cargar los vehículos</h2>
+        <p className="text-danger">{error}</p>
+        <Button variant="primary" onClick={() => loadMarketplaceItem()}>
+          Reintentar
+        </Button>
       </main>
     );
   }
@@ -104,11 +157,19 @@ const Home = ({ blockcar, nft }) => {
             {items.map((item) => (
               <Col key={String(item.itemId)} className="overflow-hidden">
                 <Card className="card-custom">
-                  <Card.Img className="card-img" variant="top" src={item.image} />
+                  <Card.Img
+                    className="card-img"
+                    variant="top"
+                    src={safeImageUrl(item.image) || undefined}
+                    alt={`${item.marca} ${item.modelo}`}
+                  />
                   <Card.Body>
                     <Card.Title>{item.marca}</Card.Title>
                     <Card.Text>{item.modelo}</Card.Text>
                     <Card.Text>{item.kilometraje}</Card.Text>
+                    <Card.Text className="fw-bold">
+                      {ethers.formatEther(item.totalPrice)} ETH
+                    </Card.Text>
                   </Card.Body>
                   <Card.Footer>
                     <div className="d-grid">
@@ -134,7 +195,7 @@ const Home = ({ blockcar, nft }) => {
       {selectedItem && (
         <Modal
           show={showModal}
-          onHide={() => setShowModal(false)}
+          onHide={handleCloseModal}
           size="lg"
           aria-labelledby="contained-modal-title-vcenter"
           centered
@@ -148,7 +209,11 @@ const Home = ({ blockcar, nft }) => {
             <Container>
               <Row>
                 <Col xs={6} md={4}>
-                  <Image src={selectedItem.image} fluid />
+                  <Image
+                    src={safeImageUrl(selectedItem.image) || undefined}
+                    alt={`${selectedItem.marca} ${selectedItem.modelo}`}
+                    fluid
+                  />
                 </Col>
                 <Col xs={6} md={8}>
                   <Table striped bordered hover>
@@ -206,7 +271,7 @@ const Home = ({ blockcar, nft }) => {
                 </Col>
                 <Col xs={12} md={12}>
                   <h4>Historial de Transacciones</h4>
-                  <p>Creador del Vehículo: {selectedItem.seller}</p>
+                  <p>Vendedor actual: {selectedItem.seller}</p>
                   {transactions.length === 0 ? (
                     <p>No hay transacciones disponibles para este vehículo.</p>
                   ) : (
@@ -242,8 +307,11 @@ const Home = ({ blockcar, nft }) => {
               onClick={() => buyMarketItem(selectedItem)}
               variant="success"
               size="lg"
+              disabled={isSubmitting}
             >
-              Compra por {ethers.formatEther(selectedItem.totalPrice)} ETH
+              {isSubmitting
+                ? "Procesando..."
+                : `Compra por ${ethers.formatEther(selectedItem.totalPrice)} ETH`}
             </Button>
           </Modal.Footer>
         </Modal>

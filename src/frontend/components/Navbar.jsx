@@ -8,10 +8,10 @@ const Navigation = ({ web3Handler, account }) => {
     <Navbar expand="lg" className="navbar-custom ">
       <Container fluid>
         <Navbar.Brand>
-          <img src={car} width="100" height="70" className="" alt="" />
+          <img src={car} width="100" height="70" className="" alt="BlockCar logo" />
           &nbsp; BlockCar
         </Navbar.Brand>
-        <Navbar.Toggle aria-controls="responsive-navbar-nav" />
+        <Navbar.Toggle aria-controls="navbarScroll" />
         <Navbar.Collapse  id="navbarScroll">
           <Nav variant="pills" className="me-auto my-6 my-lg-3" style={{ maxHeight: "150px" }} navbarScroll>
            <Nav.Item>

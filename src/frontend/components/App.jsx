@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import Navigation from "./Navbar";
 import Home from "./Home";
 import Create from "./Create";
@@ -19,14 +19,38 @@ function App() {
   const [nft, setNFT] = useState({});
   const [blockcar, setBlockCar] = useState({});
 
-  const loadContracts = useCallback(async (signer) => {
+  const loadContracts = useCallback(async (provider, signer) => {
+    if (BlockCarAddress.chainId != null) {
+      const network = await provider.getNetwork();
+      if (Number(network.chainId) !== Number(BlockCarAddress.chainId)) {
+        throw new Error(
+          `Red incorrecta. Conéctate a la red con chainId ${BlockCarAddress.chainId} (actual: ${network.chainId}).`
+        );
+      }
+    }
+
+    const [blockcarCode, nftCode] = await Promise.all([
+      provider.getCode(BlockCarAddress.address),
+      provider.getCode(NFTAddress.address),
+    ]);
+    if (!blockcarCode || blockcarCode === "0x") {
+      throw new Error(
+        `No hay contrato BlockCar desplegado en ${BlockCarAddress.address} en la red actual.`
+      );
+    }
+    if (!nftCode || nftCode === "0x") {
+      throw new Error(
+        `No hay contrato NFT desplegado en ${NFTAddress.address} en la red actual.`
+      );
+    }
+
     const blockcarContract = new ethers.Contract(
       BlockCarAddress.address,
       BlockCarAbi.abi,
       signer
     );
-    setBlockCar(blockcarContract);
     const nftContract = new ethers.Contract(NFTAddress.address, NFTAbi.abi, signer);
+    setBlockCar(blockcarContract);
     setNFT(nftContract);
     setLoading(false);
   }, []);
@@ -50,16 +74,16 @@ function App() {
         return;
       }
 
-      setAccount(accounts[0]);
       const provider = new ethers.BrowserProvider(window.ethereum);
       const signer = await provider.getSigner();
-      await loadContracts(signer);
+      await loadContracts(provider, signer);
+      setAccount(accounts[0]);
     } catch (error) {
       console.error("Error al conectar con MetaMask:", error);
       Swal.fire({
         icon: "error",
         title: "Error de conexión",
-        text: error?.message || "No se pudo conectar con MetaMask.",
+        text: error?.shortMessage || error?.message || "No se pudo conectar con MetaMask.",
       });
     }
   };
@@ -75,20 +99,29 @@ function App() {
     const handleAccountsChanged = async (updatedAccounts) => {
       if (!updatedAccounts.length) {
         setAccount(null);
+        setBlockCar({});
+        setNFT({});
         setLoading(true);
         return;
       }
       try {
-        setAccount(updatedAccounts[0]);
         const provider = new ethers.BrowserProvider(ethereum);
         const signer = await provider.getSigner();
-        await loadContracts(signer);
+        await loadContracts(provider, signer);
+        setAccount(updatedAccounts[0]);
       } catch (error) {
         console.error("Error al actualizar la cuenta:", error);
+        setAccount(null);
+        setBlockCar({});
+        setNFT({});
+        setLoading(true);
         Swal.fire({
           icon: "error",
           title: "Error al cambiar de cuenta",
-          text: error?.message || "No se pudo recargar el signer de MetaMask.",
+          text:
+            error?.shortMessage ||
+            error?.message ||
+            "No se pudo recargar el signer de MetaMask.",
         });
       }
     };
@@ -131,6 +164,7 @@ function App() {
                 path="/my-purchases"
                 element={<MyPurchases blockcar={blockcar} nft={nft} account={account} />}
               />
+              <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           )}
         </div>
