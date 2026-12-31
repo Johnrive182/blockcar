@@ -17,6 +17,7 @@ contract BlockCar is ReentrancyGuard {
         address payable seller;
         address owner;
         bool sold;
+        bool cancelled;
     }
 
     struct Transaction {
@@ -56,6 +57,13 @@ contract BlockCar is ReentrancyGuard {
         address indexed buyer
     );
 
+    event Cancelled(
+        uint itemId,
+        address indexed nft,
+        uint tokenId,
+        address indexed seller
+    );
+
     constructor(uint _feePercent) {
         require(_feePercent <= 100, "Fee percent cannot exceed 100");
         feeAccount = payable(msg.sender);
@@ -77,6 +85,7 @@ contract BlockCar is ReentrancyGuard {
             _price,
             payable(msg.sender),
             address(0),
+            false,
             false
         );
         emit Offered(itemCount, address(_nft), _tokenId, _price, msg.sender);
@@ -119,8 +128,10 @@ contract BlockCar is ReentrancyGuard {
         (bool sentSeller, ) = previousSeller.call{value: itemPrice}("");
         require(sentSeller, "Failed to pay seller");
 
-        (bool sentFee, ) = feeAccount.call{value: feeAmount}("");
-        require(sentFee, "Failed to pay fee");
+        if (feeAmount > 0) {
+            (bool sentFee, ) = feeAccount.call{value: feeAmount}("");
+            require(sentFee, "Failed to pay fee");
+        }
 
         if (excess > 0) {
             (bool refunded, ) = payable(msg.sender).call{value: excess}("");
@@ -135,10 +146,10 @@ contract BlockCar is ReentrancyGuard {
         require(item.sold, "Item is already listed for sale");
         require(item.owner == msg.sender, "Only the current owner can resell the item");
 
-        item.nft.transferFrom(msg.sender, address(this), item.tokenId);
-
+        // Effects before interactions (Checks-Effects-Interactions)
         item.seller = payable(msg.sender);
         item.sold = false;
+        item.cancelled = false;
         item.price = _price;
 
         emit Resold(
@@ -149,6 +160,24 @@ contract BlockCar is ReentrancyGuard {
             msg.sender,
             address(0)
         );
+
+        item.nft.transferFrom(msg.sender, address(this), item.tokenId);
+    }
+
+    function cancelListing(uint _itemId) external nonReentrant {
+        require(_itemId > 0 && _itemId <= itemCount, "Item does not exist");
+        Item storage item = items[_itemId];
+        require(!item.sold, "Item already sold");
+        require(item.seller == msg.sender, "Only the seller can cancel the listing");
+
+        // Effects before interactions (Checks-Effects-Interactions)
+        item.sold = true;
+        item.cancelled = true;
+        item.owner = msg.sender;
+
+        emit Cancelled(_itemId, address(item.nft), item.tokenId, msg.sender);
+
+        item.nft.transferFrom(address(this), msg.sender, item.tokenId);
     }
 
     function getTotalPrice(uint _itemId) public view returns (uint) {
@@ -159,6 +188,7 @@ contract BlockCar is ReentrancyGuard {
     function getTransactions(
         uint256 _itemId
     ) public view returns (Transaction[] memory) {
+        require(_itemId > 0 && _itemId <= itemCount, "Item does not exist");
         return _Transactions[_itemId];
     }
 }

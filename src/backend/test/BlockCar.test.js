@@ -113,7 +113,7 @@ describe("BlockCar Marketplace", function () {
       await blockcar.connect(seller).makeItem(await nft.getAddress(), 1, price);
     });
 
-    it("should reject invalid itemId (0 and 999) on purchaseItem, resellItem and getTotalPrice", async function () {
+    it("should reject invalid itemId (0 and 999) on purchaseItem, resellItem, cancelListing, getTotalPrice and getTransactions", async function () {
       const resalePrice = ethers.parseEther("3");
 
       for (const invalidId of [0, 999]) {
@@ -125,7 +125,15 @@ describe("BlockCar Marketplace", function () {
           blockcar.connect(buyer1).resellItem(invalidId, resalePrice)
         ).to.be.revertedWith("Item does not exist");
 
+        await expect(
+          blockcar.connect(seller).cancelListing(invalidId)
+        ).to.be.revertedWith("Item does not exist");
+
         await expect(blockcar.getTotalPrice(invalidId)).to.be.revertedWith(
+          "Item does not exist"
+        );
+
+        await expect(blockcar.getTransactions(invalidId)).to.be.revertedWith(
           "Item does not exist"
         );
       }
@@ -345,6 +353,46 @@ describe("BlockCar Marketplace", function () {
       expect(txs[2].seller).to.equal(buyer2.address);
       expect(txs[2].buyer).to.equal(seller.address);
       expect(txs[2].price).to.equal(price3);
+    });
+  });
+
+  describe("Cancelling listings", function () {
+    const price = ethers.parseEther("2");
+
+    beforeEach(async function () {
+      await nft.connect(seller).mint(sampleURI);
+      await nft.connect(seller).setApprovalForAll(await blockcar.getAddress(), true);
+      await blockcar.connect(seller).makeItem(await nft.getAddress(), 1, price);
+    });
+
+    it("should allow seller to cancel listing, return NFT, mark sold, and emit Cancelled", async function () {
+      const nftAddress = await nft.getAddress();
+      expect(await nft.ownerOf(1)).to.equal(await blockcar.getAddress());
+
+      await expect(blockcar.connect(seller).cancelListing(1))
+        .to.emit(blockcar, "Cancelled")
+        .withArgs(1, nftAddress, 1, seller.address);
+
+      expect(await nft.ownerOf(1)).to.equal(seller.address);
+      const item = await blockcar.items(1);
+      expect(item.sold).to.equal(true);
+      expect(item.cancelled).to.equal(true);
+      expect(item.owner).to.equal(seller.address);
+    });
+
+    it("should reject cancellation by non-seller", async function () {
+      await expect(
+        blockcar.connect(buyer1).cancelListing(1)
+      ).to.be.revertedWith("Only the seller can cancel the listing");
+    });
+
+    it("should reject cancellation if item is already sold", async function () {
+      const totalPrice = await blockcar.getTotalPrice(1);
+      await blockcar.connect(buyer1).purchaseItem(1, { value: totalPrice });
+
+      await expect(
+        blockcar.connect(seller).cancelListing(1)
+      ).to.be.revertedWith("Item already sold");
     });
   });
 });

@@ -23,7 +23,7 @@
   }
   @media (max-width: 768px) {
     button {
-      font-size: 3vw;
+      font-size: clamp(1rem, 2vw, 1.5rem);
     }
   }
 
